@@ -4,6 +4,8 @@
     https://wse-research.org/pizza-api/v1     what Exercise 1 was written against
     ...
     https://wse-research.org/pizza-api/v6     what Exercise 6 was written against
+    https://wse-research.org/pizza-api/v7     the HTWK exercise on correcting a slot and
+                                              following an order (orders move on)
 
 Why versions: the exercises of the course6/course5 material call this service,
 and the service kept growing under them -- ten more pizzas, all of France, a
@@ -111,6 +113,9 @@ class Version:
                          "course": only COURSE_CITIES, the cities the course
                          examples use -- what Exercise 1 documents
     notes                one paragraph for the documentation page
+    order_progress       False: an order stays "received" for ever (v1-v6).
+                         True: every GET /order/{id} may move it forward, at
+                         random, through ORDER_PROGRESS (since 1.5.0)
     """
 
     key: str
@@ -121,6 +126,7 @@ class Version:
     city_endpoint: bool
     area: str
     notes: str
+    order_progress: bool = False
 
     @property
     def menu(self) -> list:
@@ -178,10 +184,21 @@ VERSIONS = [
         notes=("The service of Iteration 5, unchanged: the RAG branch of Iteration 6 does not call "
                "the service, and every test of Iterations 3 to 5 has to stay green against it."),
     ),
+    Version(
+        key="v7", number="v7", menu_size=22, sold_out_per_minute=0, city_endpoint=True, area="full",
+        order_progress=True,
+        exercise=("HTWK exercise after Exercise 3 -- new components behind contracts (correcting a "
+                  "slot, following an order)"),
+        notes=("The service of v3, and an order moves on: every `GET /order/{order_id}` may move "
+               "it forward, at random and never back, through `received`, `in_preparation`, "
+               "`in_oven`, `delivering` and `delivered` -- so a chatbot that answers \"where is my "
+               "pizza?\" has to ask the service every time. Every pizza can always be ordered."),
+    ),
 ]
 
 LATEST = Version(
-    key="latest", number="1.4.0", menu_size=22, sold_out_per_minute=2, city_endpoint=True, area="full",
+    key="latest", number="1.5.0", menu_size=22, sold_out_per_minute=2, city_endpoint=True, area="full",
+    order_progress=True,
     exercise="none in particular -- the newest behaviour, for everything that is not an exercise",
     notes=("The newest version. It may change: an exercise uses its own version below, which "
            "does not."),
@@ -226,6 +243,28 @@ def sold_out_ids(minute: int, menu: list, count: int) -> set:
         return set()
     rng = random.Random(f"{AVAILABILITY_SEED}:{minute}")
     return set(rng.sample([pizza["id"] for pizza in menu], count))
+
+
+# ---------------------------------------------------------------------------
+# Order progress -- v7 and latest (since 1.5.0)
+# ---------------------------------------------------------------------------
+
+# Added 2026-12-03 (1.5.0) for an exercise in which the chatbot answers "where
+# is my pizza?": in v1-v6 an order stays "received" for ever, so there is
+# nothing to follow. In a version with order_progress, every read of an order
+# may move it on: it stays, or moves one or two steps forward, never back, and
+# "delivered" is final. It moves only when somebody asks -- there is no clock --
+# so a test can count reads instead of waiting. The step of the n-th read of an
+# order is a pure function of (seed, order id, n); set PIZZA_ORDER_SEED to make
+# it reproducible, otherwise the seed is random per process.
+ORDER_PROGRESS = ["received", "in_preparation", "in_oven", "delivering", "delivered"]
+ORDER_SEED = os.environ.get("PIZZA_ORDER_SEED") or secrets.token_hex(16)
+ORDER_STEPS = (0, 1, 1, 2)
+
+
+def order_step(order_id: str, read: int) -> int:
+    """How many steps the `read`-th GET of an order moves it forward: 0, 1 or 2."""
+    return random.Random(f"{ORDER_SEED}:{order_id}:{read}").choice(ORDER_STEPS)
 
 
 def minute_iso(minute: int) -> str:
@@ -356,7 +395,8 @@ class Order(BaseModel):
     id: str
     pizza_id: int
     address: Address
-    status: OrderStatus
+    status: str        # an OrderStatus value; with order_progress one of ORDER_PROGRESS
+    reads: int = 0     # how often GET /order/{id} has read it (order_progress only)
 
 
 class Pizza(BaseModel):
@@ -542,7 +582,7 @@ def build_app(version: Version, **fastapi_options) -> FastAPI:
         await validate_address(address)
         order_id = str(uuid.uuid4())
         orders[order_id] = Order(id=order_id, pizza_id=order.pizza_id, address=address,
-                                 status=OrderStatus.RECEIVED)
+                                 status=OrderStatus.RECEIVED.value)
         return {"order_id": order_id, "status": OrderStatus.RECEIVED}
 
     if sells_out:
@@ -572,14 +612,37 @@ def build_app(version: Version, **fastapi_options) -> FastAPI:
             """Place an order: 404 for an unknown pizza id, 400 for an address outside the area."""
             return await create_order(order)
 
-    @app.get("/order/{order_id}")
-    async def get_order_status(order_id: str):
-        """Get an order's status by its id -- orders are kept per version."""
-        if order_id not in orders:
-            raise HTTPException(status_code=404, detail="Order not found")
-        stored = orders[order_id]
-        return {"order_id": order_id, "status": stored.status, "pizza_id": stored.pizza_id,
-                "address": stored.address}
+    if version.order_progress:
+        @app.get("/order/{order_id}")
+        async def get_order_status(order_id: str):
+            """Get an order's status by its id -- and the order may move on.
+
+            Every call may move the order forward, at random: it stays where it
+            is, or moves one or two steps on, never back --
+
+                received -> in_preparation -> in_oven -> delivering -> delivered
+
+            `delivered` is final. The order moves only when it is read, so ask
+            again to see it move; orders are kept per version.
+            """
+            if order_id not in orders:
+                raise HTTPException(status_code=404, detail="Order not found")
+            stored = orders[order_id]
+            stored.reads += 1
+            position = ORDER_PROGRESS.index(stored.status)
+            stored.status = ORDER_PROGRESS[min(position + order_step(order_id, stored.reads),
+                                               len(ORDER_PROGRESS) - 1)]
+            return {"order_id": order_id, "status": stored.status, "pizza_id": stored.pizza_id,
+                    "address": stored.address}
+    else:
+        @app.get("/order/{order_id}")
+        async def get_order_status(order_id: str):
+            """Get an order's status by its id -- orders are kept per version."""
+            if order_id not in orders:
+                raise HTTPException(status_code=404, detail="Order not found")
+            stored = orders[order_id]
+            return {"order_id": order_id, "status": stored.status, "pizza_id": stored.pizza_id,
+                    "address": stored.address}
 
     return app
 

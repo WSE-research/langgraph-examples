@@ -24,16 +24,19 @@ MENU_22 = [
 ]
 
 # What each published version promised -- the exercise it belongs to, its menu,
-# whether pizzas sell out, whether GET /city exists, and its delivery area.
+# whether pizzas sell out, whether GET /city exists, its delivery area, and
+# whether an order moves on when it is read.
 PUBLISHED = {
-    "v1": {"menu": MENU_22[:10], "sells_out": False, "city": False, "area": "course"},
-    "v2": {"menu": MENU_22, "sells_out": False, "city": True, "area": "full"},
-    "v3": {"menu": MENU_22, "sells_out": False, "city": True, "area": "full"},
-    "v4": {"menu": MENU_22, "sells_out": False, "city": True, "area": "full"},
-    "v5": {"menu": MENU_22, "sells_out": True, "city": True, "area": "full"},
-    "v6": {"menu": MENU_22, "sells_out": True, "city": True, "area": "full"},
+    "v1": {"menu": MENU_22[:10], "sells_out": False, "city": False, "area": "course", "moves": False},
+    "v2": {"menu": MENU_22, "sells_out": False, "city": True, "area": "full", "moves": False},
+    "v3": {"menu": MENU_22, "sells_out": False, "city": True, "area": "full", "moves": False},
+    "v4": {"menu": MENU_22, "sells_out": False, "city": True, "area": "full", "moves": False},
+    "v5": {"menu": MENU_22, "sells_out": True, "city": True, "area": "full", "moves": False},
+    "v6": {"menu": MENU_22, "sells_out": True, "city": True, "area": "full", "moves": False},
+    "v7": {"menu": MENU_22, "sells_out": False, "city": True, "area": "full", "moves": True},
 }
-LATEST = {"menu": MENU_22, "sells_out": True, "city": True, "area": "full"}
+LATEST = {"menu": MENU_22, "sells_out": True, "city": True, "area": "full", "moves": True}
+PROGRESS = ["received", "in_preparation", "in_oven", "delivering", "delivered"]
 ALL = {**PUBLISHED, "latest": LATEST}
 
 COURSE_CITIES = ["Leipzig", "Halle", "Dresden", "Saint-Étienne", "Saint-Priest-en-Jarez", "Lyon",
@@ -270,6 +273,50 @@ def test_an_order_can_be_read_back_from_its_own_version(client, key):
     assert client.get(f"{base(key)}/order/does-not-exist").status_code == 404
 
 
+@pytest.mark.parametrize("key", [k for k in ALL if not ALL[k]["moves"]])
+def test_in_the_old_versions_an_order_stays_received(client, key):
+    order_id = order(client, key, 1, accept_everything=True).json()["order_id"]
+    statuses = {client.get(f"{base(key)}/order/{order_id}").json()["status"] for _ in range(20)}
+    assert statuses == {"received"}
+
+
+@pytest.mark.parametrize("key", [k for k in ALL if ALL[k]["moves"]])
+def test_an_order_moves_forward_when_it_is_read_and_never_back(client, key):
+    seen, all_steps = set(), set()
+    for _ in range(30):
+        order_id = order(client, key, 1, accept_everything=True).json()["order_id"]
+        statuses = [client.get(f"{base(key)}/order/{order_id}").json()["status"] for _ in range(40)]
+        positions = [PROGRESS.index(status) for status in statuses]
+        steps = [b - a for a, b in zip([0] + positions, positions)]
+        assert set(steps) <= {0, 1, 2}, statuses                   # forward, at most two steps
+        delivered = statuses.index("delivered")                    # 40 reads always get there ...
+        assert set(statuses[delivered:]) == {"delivered"}          # ... and it stays there
+        seen |= set(statuses)
+        all_steps |= set(steps)
+    assert seen == set(PROGRESS)            # every status is reachable (a two-step may skip one)
+    assert all_steps == {0, 1, 2}           # a read may also leave it where it is
+
+
+@pytest.mark.parametrize("key", [k for k in ALL if ALL[k]["moves"]])
+def test_placing_an_order_does_not_move_it(client, key):
+    placed = order(client, key, 1, accept_everything=True).json()
+    assert placed["status"] == "received"
+
+
+def test_the_moves_are_a_function_of_seed_order_and_read(monkeypatch):
+    monkeypatch.setattr(main, "ORDER_SEED", "fixed")
+    first = [main.order_step("abc", read) for read in range(1, 50)]
+    assert first == [main.order_step("abc", read) for read in range(1, 50)]
+    assert set(first) == {0, 1, 2}
+    monkeypatch.setattr(main, "ORDER_SEED", "other")
+    assert first != [main.order_step("abc", read) for read in range(1, 50)]
+
+
+def test_a_read_of_an_unknown_order_is_still_a_404(client):
+    for key in [k for k in ALL if ALL[k]["moves"]]:
+        assert client.get(f"{base(key)}/order/does-not-exist").status_code == 404
+
+
 # ------------------------------------------------------------ documentation --
 
 @pytest.mark.parametrize("key", list(ALL))
@@ -298,6 +345,6 @@ def test_the_latest_version_lists_every_exercise_version(client):
         assert re.search(rf"\[`{key}`\]\({key}/\)", description), key
 
 
-def test_the_published_versions_are_exactly_v1_to_v6():
-    assert VERSION_KEYS == ["v1", "v2", "v3", "v4", "v5", "v6"]
+def test_the_published_versions_are_exactly_v1_to_v7():
+    assert VERSION_KEYS == ["v1", "v2", "v3", "v4", "v5", "v6", "v7"]
     assert set(PUBLISHED) == set(VERSION_KEYS)
