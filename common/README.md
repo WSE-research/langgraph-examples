@@ -8,15 +8,16 @@ The service is live at <https://wse-research.org/pizza-api>, which serves its ow
 
 Every exercise of the course uses its **own version** of the service, and a version does **not change** once it is published. The service grew under the exercises — ten more pizzas, all of France and then Greece, a city endpoint, pizzas that sell out — and every change used to be checked against the material of its day; but a student who runs Exercise 1 in December runs it against the service of December. Since 2026-09-30 each exercise names its version in the default of `PIZZA_API_BASE`, and the service keeps every version it ever published beside the newest one.
 
-| URL | exercise | menu | sells out | `GET /city` | delivery area |
-| --- | --- | --- | --- | --- | --- |
-| <https://wse-research.org/pizza-api/v1> | Exercise 1 — from goals to processes | 10 pizzas, `id` and `name` | never | — | the nine cities of the course examples: Leipzig, Halle, Dresden, Saint-Étienne, Saint-Priest-en-Jarez, Lyon, Athens, Piraeus, Agia Paraskevi (and the other spellings of the Greek three); `400 … Available cities: …` for anything else |
-| <https://wse-research.org/pizza-api/v2> | Exercise 2 — LLMs as services | 22 pizzas, `id` and `name` | never | yes | full |
-| <https://wse-research.org/pizza-api/v3> | Exercise 3 — manifesting application quality | as v2 | never | yes | full |
-| <https://wse-research.org/pizza-api/v4> | Exercise 4 — dynamic data and flexible processes | as v2 | never | yes | full |
-| <https://wse-research.org/pizza-api/v5> | Exercise 5 — explainability, trust, and repair | 22 pizzas, `id`, `name`, `available` | two per minute, `409` | yes | full |
-| <https://wse-research.org/pizza-api/v6> | Exercise 6 — RAG, hybrid QA, and the outlook | as v5 | two per minute, `409` | yes | full |
-| <https://wse-research.org/pizza-api> | none — the newest version (1.4.0) | as v5 | two per minute, `409` | yes | full |
+| URL | exercise | menu | sells out | `GET /city` | delivery area | orders move on |
+| --- | --- | --- | --- | --- | --- | --- |
+| <https://wse-research.org/pizza-api/v1> | Exercise 1 — from goals to processes | 10 pizzas, `id` and `name` | never | — | the nine cities of the course examples: Leipzig, Halle, Dresden, Saint-Étienne, Saint-Priest-en-Jarez, Lyon, Athens, Piraeus, Agia Paraskevi (and the other spellings of the Greek three); `400 … Available cities: …` for anything else | no |
+| <https://wse-research.org/pizza-api/v2> | Exercise 2 — LLMs as services | 22 pizzas, `id` and `name` | never | yes | full | no |
+| <https://wse-research.org/pizza-api/v3> | Exercise 3 — manifesting application quality | as v2 | never | yes | full | no |
+| <https://wse-research.org/pizza-api/v4> | Exercise 4 — dynamic data and flexible processes | as v2 | never | yes | full | no |
+| <https://wse-research.org/pizza-api/v5> | Exercise 5 — explainability, trust, and repair | 22 pizzas, `id`, `name`, `available` | two per minute, `409` | yes | full | no |
+| <https://wse-research.org/pizza-api/v6> | Exercise 6 — RAG, hybrid QA, and the outlook | as v5 | two per minute, `409` | yes | full | no |
+| <https://wse-research.org/pizza-api/v7> | HTWK exercise after Exercise 3 — new components behind contracts (correcting a slot, following an order) | as v2 | never | yes | full | yes, on every read |
+| <https://wse-research.org/pizza-api> | none — the newest version (1.5.0) | as v5 | two per minute, `409` | yes | full | yes, on every read |
 
 Why v1–v4 never sell out: the Iteration 1–4 processes have no answer to a sold-out pizza — `place_order` is given, not a task, and a 409 ends the dialog with a misleading *the Pizza API did not answer* — so a sold-out pizza in those exercises is a failure the student cannot fix. It becomes the lesson in Iteration 5, which is where it starts. Why v1 has ten pizzas and nine cities: that is what the Exercise 1 sheet and its stub document, and on twenty-two names the Iteration 1 fuzzy recognizer starts finding pizzas in addresses (`…Rue de la Station…` → Quattro Stagioni).
 
@@ -54,7 +55,7 @@ bash verify-pizza-api.sh                        # the live service
 bash verify-pizza-api.sh http://127.0.0.1:8000  # a container you just built
 ```
 
-Forty-six checks. For the newest version: the Swagger UI at the base URL, the schema, the twenty-two pizzas with stable ids, exactly two of them unavailable and the same two for two requests within one minute, `GET /city` (search, paging, `X-Total-Count`, largest first), cities of the delivery area including the spellings students actually type (`saint etienne`, `SAINT-ETIENNE`, `Athina`, `Αθήνα`), a refusal outside it, a real order and reading it back, a sold-out pizza refused with 409 and accepted with `X-Accept-Everything: true`, and an unknown order id. Then, for each of v1 … v6: the size of its menu and whether it sells out, its own Swagger UI, and one accepted city (`Αθήνα`), Paris (refused only by v1) and `GET /city` (absent only in v1). Exit code 0 means the deployed version is the current one. Run it after every deployment: a course starts on time or not at all. The in-process tests (`tests/`) check far more; this script is what can be checked from outside.
+Fifty-two checks. For the newest version: the Swagger UI at the base URL, the schema, the twenty-two pizzas with stable ids, exactly two of them unavailable and the same two for two requests within one minute, `GET /city` (search, paging, `X-Total-Count`, largest first), cities of the delivery area including the spellings students actually type (`saint etienne`, `SAINT-ETIENNE`, `Athina`, `Αθήνα`), a refusal outside it, a real order and reading it back, a sold-out pizza refused with 409 and accepted with `X-Accept-Everything: true`, and an unknown order id, and an order that moves forward to `delivered` within forty reads. Then, for each of v1 … v7: the size of its menu and whether it sells out, its own Swagger UI, and one accepted city (`Αθήνα`), Paris (refused only by v1) and `GET /city` (absent only in v1); for v6 an order that stays `received`, for v7 one that moves on. Exit code 0 means the deployed version is the current one. Run it after every deployment: a course starts on time or not at all. The in-process tests (`tests/`) check far more; this script is what can be checked from outside.
 
 ## The data
 
@@ -86,6 +87,19 @@ Since version 1.3.0 (2026-09-23) — and in the versions v5, v6 and the newest o
 ```bash
 docker run --rm -p 8000:8000 -e PIZZA_AVAILABILITY_SEED=demo pizza-api
 ```
+
+## Order progress: an order moves on when it is read
+
+Since version 1.5.0 (2026-12-03) — in v7 and the newest version; in v1–v6 an order stays `received` for ever — `GET /order/{order_id}` may move the order forward every time it is called:
+
+```text
+received -> in_preparation -> in_oven -> delivering -> delivered
+```
+
+- **Forward only, at random.** Each read leaves the order where it is or moves it one or two steps on (probabilities 1/4, 1/2, 1/4); it never moves back, and `delivered` is final. A two-step move may skip a status, so a client must not expect to see every one of them.
+- **Only reads move it.** There is no clock: an order nobody asks about stays where it is. `POST /order` answers `received` and does not count as a read. A test can therefore count reads instead of waiting; forty reads always reach `delivered`.
+- **How it is drawn.** The step of the n-th read of an order is a pure function of a seed, the order id and n (`order_step()` in `main.py`). The seed is random per process; set `PIZZA_ORDER_SEED` to make the sequence reproducible. Orders live in memory, per version, so a restart of the container forgets them (404).
+- **Why.** In v1–v6 there is nothing to follow after the order. v7 exists for the exercise in which the chatbot answers *where is my pizza?*: the answer has to come from the service, every time, because it changes between two questions.
 
 ## Deploy
 

@@ -24,7 +24,7 @@ The practical sessions of *Engineering AI-Driven Software Processes — Hands-on
 - [`course5/`](https://github.com/WSE-research/langgraph-examples/tree/main/course5) — the Athens edition (National and Kapodistrian University of Athens, WS 2026/2027);
 - [`course6/`](https://github.com/WSE-research/langgraph-examples/tree/main/course6) — the same six exercises with the same examples (WS 2026/2027).
 
-Both use the [Pizza API](common/) at <https://wse-research.org/pizza-api>, one frozen version per exercise (`/v1` … `/v6`).
+Both use the [Pizza API](common/) at <https://wse-research.org/pizza-api>, one frozen version per exercise (`/v1` … `/v6`, and `/v7` for the HTWK exercise on correcting a slot and following an order).
 
 ### JavaScript examples (To be done...)
 

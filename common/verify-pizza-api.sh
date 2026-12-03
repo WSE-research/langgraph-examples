@@ -186,14 +186,41 @@ if [ "$accepted" = "200" ]; then ok "with X-Accept-Everything: true the same ord
 c=$(code "$BASE/order/does-not-exist")
 if [ "$c" = "404" ]; then ok "an unknown order id answers 404"; else bad "unknown order id should answer 404, got HTTP $c"; fi
 
+# An order of a version with order progress (latest, v7) moves on when it is read:
+# forward only, at most two steps per read, and 40 reads always reach "delivered".
+# In every other version it stays "received". $1 = version URL, $2 = yes/no.
+order_moves() {
+  local id statuses
+  id=$(body -X POST "$1/order" -H 'Content-Type: application/json' -H 'X-Accept-Everything: true' \
+       -d '{"pizza_id":1,"street":"Ermou","house_number":"5","city":"Athens"}' \
+       | python3 -c 'import json,sys; print(json.load(sys.stdin)["order_id"])' 2>/dev/null) || return 1
+  [ -n "$id" ] || return 1
+  statuses=$(for _ in $(seq 40); do body "$1/order/$id" | python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])'; done)
+  printf '%s\n' "$statuses" | python3 -c '
+import sys
+moves = sys.argv[1] == "yes"
+order = ["received", "in_preparation", "in_oven", "delivering", "delivered"]
+seen = sys.stdin.read().split()
+assert len(seen) == 40, seen
+if not moves:
+    assert set(seen) == {"received"}, seen
+else:
+    pos = [order.index(s) for s in seen]
+    assert all(0 <= b - a <= 2 for a, b in zip([0] + pos, pos)), seen
+    assert seen[-1] == "delivered", seen
+' "$2" 2>/dev/null
+}
+if order_moves "$BASE" yes; then ok "an order moves forward on every read until it is delivered"; else bad "an order of the newest version should move forward to delivered within 40 reads"; fi
+
 # 6 -- one frozen version per exercise. Each must serve what its exercise was
 #      written against: v1 ten pizzas, the nine example cities and no GET /city;
-#      v2-v4 twenty-two pizzas that never sell out; v5 and v6 two sold out a minute.
+#      v2-v4 twenty-two pizzas that never sell out; v5 and v6 two sold out a minute;
+#      v7 as v3, and its orders move on when they are read.
 #      (common/tests/ checks every detail in-process; this proves the deployment.)
-for n in 1 2 3 4 5 6; do
+for n in 1 2 3 4 5 6 7; do
   V="$BASE/v$n"
   expected_size=22; [ "$n" = 1 ] && expected_size=10
-  sells_out=no; [ "$n" -ge 5 ] && sells_out=yes
+  sells_out=no; { [ "$n" = 5 ] || [ "$n" = 6 ]; } && sells_out=yes
   if body "$V/pizza" | python3 -c '
 import json, sys
 size, sells_out = int(sys.argv[1]), sys.argv[2] == "yes"
@@ -223,6 +250,14 @@ else:
     ok "v$n: Αθήνα 200, Paris $paris, GET /city $city"
   else
     bad "v$n: Αθήνα should be 200 (got $athens), Paris $want_paris (got $paris), GET /city $want_city (got $city)"
+  fi
+  if [ "$n" = 6 ] || [ "$n" = 7 ]; then
+    moves=no; [ "$n" = 7 ] && moves=yes
+    if order_moves "$V" "$moves"; then
+      ok "v$n: an order $([ "$moves" = yes ] && echo 'moves forward to delivered' || echo 'stays received')"
+    else
+      bad "v$n: an order should $([ "$moves" = yes ] && echo 'move forward to delivered within 40 reads' || echo 'stay received')"
+    fi
   fi
 done
 
